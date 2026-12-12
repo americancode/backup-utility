@@ -1,47 +1,8 @@
-ARG ALPINE_VERSION=3.23
-
-FROM alpine:${ALPINE_VERSION} AS azure-cli
-
-ENV PIP_NO_CACHE_DIR=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-# Temporary dependency overrides for findings reported by Trivy. Remove these
-# once the Azure CLI dependency set includes fixed releases. The cryptography
-# override fixes CVE-2026-69247, CVE-2026-69248, and CVE-2026-69249; the msgpack
-# override fixes GHSA-6v7p-g79w-8964.
-# pip and setuptools are build-time tooling. Removing them also removes
-# CVE-2025-47273 and CVE-2026-59890 from the runtime image.
-RUN apk upgrade --no-cache \
-    && apk add --no-cache --virtual .azure-cli-build-deps \
-      cargo \
-      gcc \
-      libffi-dev \
-      linux-headers \
-      make \
-      musl-dev \
-      openssl-dev \
-      python3-dev \
-    && apk add --no-cache \
-      ca-certificates \
-      py3-pip \
-      py3-virtualenv \
-      python3 \
-    && python3 -m venv /opt/azure-cli \
-    && /opt/azure-cli/bin/pip install --upgrade pip \
-    && /opt/azure-cli/bin/pip install azure-cli \
-    && /opt/azure-cli/bin/pip install --upgrade \
-      'cryptography>=50.0.0' \
-      'msgpack>=1.2.1' \
-    && /opt/azure-cli/bin/az version \
-    && /opt/azure-cli/bin/pip uninstall --yes pip setuptools
+ARG ALPINE_VERSION=3.25
 
 FROM alpine:${ALPINE_VERSION}
 
-ENV HOME=/home/backup \
-    PATH=/opt/azure-cli/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+ENV HOME=/home/backup
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
@@ -50,11 +11,8 @@ RUN apk upgrade --no-cache \
       coreutils \
       curl \
       gzip \
-      libffi \
-      minio-client \
       openssl \
       postgresql-client \
-      python3 \
       tar \
       tzdata \
     && addgroup -S -g 65532 backup \
@@ -63,14 +21,26 @@ RUN apk upgrade --no-cache \
     && chown -R backup:backup /backup /home/backup \
     && chgrp backup /etc/ssl/certs /usr/local/share/ca-certificates \
     && chmod 0775 /etc/ssl/certs /usr/local/share/ca-certificates \
-    && chmod g+rw /etc/ssl/certs/ca-certificates.crt \
-    && if command -v mcli >/dev/null 2>&1 && ! command -v mc >/dev/null 2>&1; then ln -s /usr/bin/mcli /usr/local/bin/mc; fi
+    && chmod g+rw /etc/ssl/certs/ca-certificates.crt
 
-COPY --from=azure-cli /opt/azure-cli /opt/azure-cli
-
-RUN ln -s /opt/azure-cli/bin/az /usr/local/bin/az
+# MinIO AIStor Client release and upstream SHA-256 sums for each architecture.
+RUN set -eu; \
+    release=RELEASE.2026-09-19T15-24-59Z; \
+    case "$(apk --print-arch)" in \
+      x86_64) arch=amd64; sha256=83938eded435e7c28c397ece1dc590b2a79626dd9354aae2107060fec559ae2b ;; \
+      aarch64) arch=arm64; sha256=20f9efeb4fe16bfef022d640a393f77c85b957c08b4c5987ecc42f9f2b98e82b ;; \
+      *) echo "No AIStor Client binary for $(apk --print-arch)" >&2; exit 1 ;; \
+    esac; \
+    curl --fail --silent --show-error --location --retry 3 \
+      "https://dl.min.io/aistor/mc/release/linux-${arch}/mc.${release}" \
+      --output /tmp/mc; \
+    printf '%s  /tmp/mc\n' "$sha256" | sha256sum -c -; \
+    install -Dm755 /tmp/mc /usr/local/bin/mc; \
+    rm /tmp/mc
 
 USER backup
 WORKDIR /backup
+
+RUN mc --version && pg_dump --version
 
 CMD ["bash"]

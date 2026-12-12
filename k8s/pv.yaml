@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: backup-smb-pv
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - uid=65532
+    - gid=65532
+    - file_mode=0660
+    - dir_mode=0770
+  csi:
+    driver: smb.csi.k8s.io
+    volumeHandle: "smb.example.com##backups"
+    volumeAttributes:
+      source: //smb.example.com/backups
+    nodeStageSecretRef:
+      name: backup-smb-credentials
+      namespace: default

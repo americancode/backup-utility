@@ -1,0 +1,46 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../k8s
+patches:
+  - patch: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: backup-config
+      data:
+        PVC_BACKUP_DIR: ""
+  - patch: |
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: minio-postgres-backup
+      spec:
+        template:
+          spec:
+            containers:
+              - name: backup
+                volumeMounts:
+                  - mountPath: /backup-archive
+                    $patch: delete
+            volumes:
+              - name: backup-pvc
+                $patch: delete
+  - patch: |
+      apiVersion: v1
+      kind: PersistentVolume
+      metadata:
+        name: backup-smb-pv
+      $patch: delete
+  - patch: |
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: backup-smb-pvc
+      $patch: delete
+  - patch: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: backup-smb-credentials
+      $patch: delete

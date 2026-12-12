@@ -3,5 +3,7 @@ kind: Kustomization
 resources:
   - configmap.yaml
   - secret.yaml
+  - smb-secret.yaml
+  - pv.yaml
   - pvc.yaml
   - job.yaml

@@ -1,14 +1,14 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: minio-postgres-azure-backup
+  name: minio-postgres-backup
 spec:
   backoffLimit: 1
   ttlSecondsAfterFinished: 86400
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: minio-postgres-azure-backup
+        app.kubernetes.io/name: minio-postgres-backup
     spec:
       restartPolicy: Never
       securityContext:
@@ -32,9 +32,14 @@ spec:
                 name: backup-config
             - secretRef:
                 name: backup-credentials
+            - secretRef:
+                name: backup-s3-credentials
+                optional: true
           volumeMounts:
             - name: backup-work
               mountPath: /backup
+            - name: backup-pvc
+              mountPath: /backup-archive
           command:
             - /bin/bash
             - -lc
@@ -58,108 +63,25 @@ spec:
                 fi
               }
 
-              azure_args=()
-              AZURE_TARGET_TYPE="${AZURE_TARGET_TYPE:-blob}"
-
-              ensure_azure_destination() {
-                [ "${AZURE_ENABLED:-false}" = "true" ] || return 0
-                if [ "${AZURE_CREATE_DESTINATION:-true}" != "true" ]; then
-                  log "Skipping Azure destination creation because AZURE_CREATE_DESTINATION is not true"
-                  return 0
-                fi
-
-                case "$AZURE_TARGET_TYPE" in
-                  blob)
-                    log "Ensuring Azure Blob container ${AZURE_BLOB_CONTAINER} exists"
-                    az storage container create \
-                      "${azure_args[@]}" \
-                      --name "$AZURE_BLOB_CONTAINER" \
-                      --only-show-errors >/dev/null
-                    ;;
-                  file)
-                    log "Ensuring Azure Files share ${AZURE_FILE_SHARE} exists"
-                    az storage share create \
-                      "${azure_args[@]}" \
-                      --name "$AZURE_FILE_SHARE" \
-                      --only-show-errors >/dev/null
-                    ;;
-                esac
-              }
-
-              ensure_file_share_dirs() {
-                local file_path="$1"
-                local dir_path="${file_path%/*}"
-                local current=""
-                local part exists
-
-                [ "$dir_path" != "$file_path" ] || return 0
-
-                IFS='/' read -r -a parts <<<"$dir_path"
-                for part in "${parts[@]}"; do
-                  [ -n "$part" ] || continue
-
-                  if [ -z "$current" ]; then
-                    current="$part"
-                  else
-                    current="${current}/${part}"
-                  fi
-
-                  exists="$(az storage directory exists \
-                    "${azure_args[@]}" \
-                    --share-name "$AZURE_FILE_SHARE" \
-                    --name "$current" \
-                    --query exists \
-                    -o tsv \
-                    --only-show-errors)"
-
-                  if [ "$exists" != "True" ] && [ "$exists" != "true" ]; then
-                    az storage directory create \
-                      "${azure_args[@]}" \
-                      --share-name "$AZURE_FILE_SHARE" \
-                      --name "$current" \
-                      --only-show-errors >/dev/null
-                  fi
-                done
-              }
-
               upload_artifact() {
                 local file="$1"
                 local artifact_path="$2"
 
-                if [ "${AZURE_ENABLED:-false}" = "true" ]; then
-                  case "$AZURE_TARGET_TYPE" in
-                    blob)
-                      log "Uploading ${file} to azure-blob://${AZURE_BLOB_CONTAINER}/${artifact_path}"
-                      az storage blob upload \
-                        "${azure_args[@]}" \
-                        --container-name "$AZURE_BLOB_CONTAINER" \
-                        --name "$artifact_path" \
-                        --file "$file" \
-                        --only-show-errors >/dev/null
-                      ;;
-                    file)
-                      log "Uploading ${file} to azure-file://${AZURE_FILE_SHARE}/${artifact_path}"
-                      ensure_file_share_dirs "$artifact_path"
-                      az storage file upload \
-                        "${azure_args[@]}" \
-                        --share-name "$AZURE_FILE_SHARE" \
-                        --source "$file" \
-                        --path "$artifact_path" \
-                        --only-show-errors >/dev/null
-                      ;;
-                  esac
-                fi
-
-                if [ "${S3_ENABLED:-false}" = "true" ]; then
-                  log "Uploading ${file} to s3://${S3_TARGET_BUCKET}/${artifact_path}"
-                  mc cp "$file" "${S3_TARGET_ALIAS}/${S3_TARGET_BUCKET}/${artifact_path}"
-                fi
-
                 if [ -n "${PVC_BACKUP_DIR:-}" ]; then
                   local pvc_file="${PVC_BACKUP_DIR%/}/${artifact_path}"
+                  local pvc_temp
                   log "Copying ${file} to ${pvc_file}"
-                  mkdir -p "$(dirname "$pvc_file")"
-                  cp "$file" "$pvc_file"
+                  mkdir -p "${pvc_file%/*}"
+                  pvc_temp="$(mktemp "${pvc_file}.part.XXXXXX")"
+                  if ! cp "$file" "$pvc_temp" || ! mv -fT "$pvc_temp" "$pvc_file"; then
+                    rm -f "$pvc_temp"
+                    die "Could not write archive to ${pvc_file}"
+                  fi
+                fi
+
+                if [ -n "${S3_TARGET_BUCKET:-}" ]; then
+                  log "Uploading ${file} to s3://${S3_TARGET_BUCKET}/${artifact_path}"
+                  mc cp "$file" "${S3_TARGET_ALIAS}/${S3_TARGET_BUCKET}/${artifact_path}"
                 fi
               }
 
@@ -195,13 +117,13 @@ spec:
                   return 0
                 fi
 
-                local bucket bucket_slug bucket_dir archive blob_name
+                local bucket bucket_slug bucket_dir archive artifact_path
                 for bucket in "${buckets[@]}"; do
                   [ -n "$bucket" ] || continue
                   bucket_slug="$(slugify "$bucket")"
                   bucket_dir="${WORKDIR}/minio/${bucket_slug}"
                   archive="${WORKDIR}/minio-${bucket_slug}-${BACKUP_TIMESTAMP}.tar.gz"
-                  blob_name="${BACKUP_PREFIX}/minio/${bucket_slug}/${BACKUP_TIMESTAMP}.tar.gz"
+                  artifact_path="${BACKUP_PREFIX}/minio/${bucket_slug}/${BACKUP_TIMESTAMP}.tar.gz"
 
                   mkdir -p "$bucket_dir"
                   log "Mirroring MinIO bucket ${bucket}"
@@ -209,7 +131,7 @@ spec:
 
                   log "Creating archive ${archive}"
                   tar -C "$bucket_dir" -czf "$archive" .
-                  upload_artifact "$archive" "$blob_name"
+                  upload_artifact "$archive" "$artifact_path"
                 done
               }
 
@@ -223,7 +145,7 @@ spec:
 
                 if [ -n "${DATABASE_URL:-}" ]; then
                   local archive="${WORKDIR}/postgres/database-url-${BACKUP_TIMESTAMP}.dump"
-                  local blob_name="${BACKUP_PREFIX}/postgres/database-url/${BACKUP_TIMESTAMP}.dump"
+                  local artifact_path="${BACKUP_PREFIX}/postgres/database-url/${BACKUP_TIMESTAMP}.dump"
 
                   log "Dumping PostgreSQL database from DATABASE_URL"
                   pg_dump \
@@ -233,7 +155,7 @@ spec:
                     --file "$archive" \
                     "$DATABASE_URL"
 
-                  upload_artifact "$archive" "$blob_name"
+                  upload_artifact "$archive" "$artifact_path"
                   return 0
                 fi
 
@@ -244,12 +166,12 @@ spec:
                   databases=("$PGDATABASE")
                 fi
 
-                local database database_slug archive blob_name
+                local database database_slug archive artifact_path
                 for database in "${databases[@]}"; do
                   [ -n "$database" ] || continue
                   database_slug="$(slugify "$database")"
                   archive="${WORKDIR}/postgres/${database_slug}-${BACKUP_TIMESTAMP}.dump"
-                  blob_name="${BACKUP_PREFIX}/postgres/${database_slug}/${BACKUP_TIMESTAMP}.dump"
+                  artifact_path="${BACKUP_PREFIX}/postgres/${database_slug}/${BACKUP_TIMESTAMP}.dump"
 
                   log "Dumping PostgreSQL database ${database}"
                   PGDATABASE="$database" pg_dump \
@@ -258,51 +180,12 @@ spec:
                     --no-acl \
                     --file "$archive"
 
-                  upload_artifact "$archive" "$blob_name"
+                  upload_artifact "$archive" "$artifact_path"
                 done
               }
 
-              configure_azure_args() {
-                AZURE_ENABLED=false
-                if [ -z "${AZURE_STORAGE_CONNECTION_STRING:-}" ] && [ -z "${AZURE_STORAGE_ACCOUNT:-}" ]; then
-                  log "Azure destination is not configured"
-                  return 0
-                fi
-
-                AZURE_ENABLED=true
-                case "$AZURE_TARGET_TYPE" in
-                  blob)
-                    AZURE_BLOB_CONTAINER="${AZURE_BLOB_CONTAINER:-${AZURE_CONTAINER:-}}"
-                    require_env AZURE_BLOB_CONTAINER
-                    ;;
-                  file)
-                    AZURE_FILE_SHARE="${AZURE_FILE_SHARE:-${AZURE_SHARE:-}}"
-                    require_env AZURE_FILE_SHARE
-                    ;;
-                  *)
-                    die "AZURE_TARGET_TYPE must be 'blob' or 'file'"
-                    ;;
-                esac
-
-                if [ -n "${AZURE_STORAGE_CONNECTION_STRING:-}" ]; then
-                  azure_args=(--connection-string "$AZURE_STORAGE_CONNECTION_STRING")
-                  return
-                fi
-
-                require_env AZURE_STORAGE_ACCOUNT
-                if [ -n "${AZURE_STORAGE_KEY:-}" ]; then
-                  azure_args=(--account-name "$AZURE_STORAGE_ACCOUNT" --account-key "$AZURE_STORAGE_KEY")
-                elif [ -n "${AZURE_STORAGE_SAS_TOKEN:-}" ]; then
-                  azure_args=(--account-name "$AZURE_STORAGE_ACCOUNT" --sas-token "$AZURE_STORAGE_SAS_TOKEN")
-                else
-                  die "Provide AZURE_STORAGE_CONNECTION_STRING, or AZURE_STORAGE_ACCOUNT with AZURE_STORAGE_KEY or AZURE_STORAGE_SAS_TOKEN"
-                fi
-              }
-
               configure_s3_destination() {
-                S3_ENABLED=false
                 if [ -z "${S3_TARGET_BUCKET:-}" ]; then
-                  log "S3 destination is not configured"
                   return 0
                 fi
 
@@ -310,13 +193,15 @@ spec:
                 require_env S3_TARGET_ACCESS_KEY
                 require_env S3_TARGET_SECRET_KEY
                 S3_TARGET_ALIAS="${S3_TARGET_ALIAS:-backup-s3}"
+                if [ -n "${MINIO_ENDPOINT:-}" ] && [ "$S3_TARGET_ALIAS" = "${MINIO_ALIAS:-source}" ]; then
+                  die "S3_TARGET_ALIAS and MINIO_ALIAS must be different"
+                fi
                 S3_TARGET_API="${S3_TARGET_API:-S3v4}"
                 S3_TARGET_PATH="${S3_TARGET_PATH:-auto}"
                 log "Configuring S3 destination ${S3_TARGET_ALIAS} for ${S3_TARGET_ENDPOINT}"
                 mc alias set "$S3_TARGET_ALIAS" "$S3_TARGET_ENDPOINT" "$S3_TARGET_ACCESS_KEY" "$S3_TARGET_SECRET_KEY" \
                   --api "$S3_TARGET_API" \
                   --path "$S3_TARGET_PATH" >/dev/null
-                S3_ENABLED=true
               }
 
               BACKUP_TIMESTAMP="${BACKUP_TIMESTAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
@@ -325,17 +210,15 @@ spec:
               WORKDIR="${WORKDIR%/}/${BACKUP_TIMESTAMP}"
               export BACKUP_TIMESTAMP BACKUP_PREFIX WORKDIR
 
+              if [ -z "${S3_TARGET_BUCKET:-}" ] && [ -z "${PVC_BACKUP_DIR:-}" ]; then
+                die "Configure PVC_BACKUP_DIR or S3_TARGET_BUCKET"
+              fi
               mkdir -p "$WORKDIR"
-
-              configure_azure_args
-              configure_s3_destination
               if [ -n "${PVC_BACKUP_DIR:-}" ]; then
                 mkdir -p "$PVC_BACKUP_DIR"
+                [ -w "$PVC_BACKUP_DIR" ] || die "Cannot write to ${PVC_BACKUP_DIR}"
               fi
-              if [ "${AZURE_ENABLED:-false}" != "true" ] && [ "${S3_ENABLED:-false}" != "true" ] && [ -z "${PVC_BACKUP_DIR:-}" ]; then
-                die "Configure at least one destination: Azure, S3_TARGET_BUCKET, or PVC_BACKUP_DIR"
-              fi
-              ensure_azure_destination
+              configure_s3_destination
 
               backup_minio
               backup_postgres
@@ -347,4 +230,4 @@ spec:
             sizeLimit: 100Gi
         - name: backup-pvc
           persistentVolumeClaim:
-            claimName: backup-pvc
+            claimName: backup-smb-pvc
