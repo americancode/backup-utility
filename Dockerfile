@@ -23,16 +23,16 @@ RUN apk upgrade --no-cache \
     && chmod 0775 /etc/ssl/certs /usr/local/share/ca-certificates \
     && chmod g+rw /etc/ssl/certs/ca-certificates.crt
 
-# MinIO AIStor Client release and upstream SHA-256 sums for each architecture.
+# This AIStor Client build includes dependency fixes missing from the stable hotfix.
 RUN set -eu; \
-    release=RELEASE.2026-09-19T15-24-59Z; \
+    release=11.0.0-edge; \
     case "$(apk --print-arch)" in \
-      x86_64) arch=amd64; sha256=83938eded435e7c28c397ece1dc590b2a79626dd9354aae2107060fec559ae2b ;; \
-      aarch64) arch=arm64; sha256=20f9efeb4fe16bfef022d640a393f77c85b957c08b4c5987ecc42f9f2b98e82b ;; \
+      x86_64) arch=amd64; sha256=9070424613153b75127e166b23ca24974a5fd3752315f3b1ae5b81e51ac3ea20 ;; \
+      aarch64) arch=arm64; sha256=b04077483eb2c60019b1aae8f7c7fdca153be1fb3fc0a467e6c14c4cf7af5585 ;; \
       *) echo "No AIStor Client binary for $(apk --print-arch)" >&2; exit 1 ;; \
     esac; \
     curl --fail --silent --show-error --location --retry 3 \
-      "https://dl.min.io/aistor/mc/release/linux-${arch}/mc.${release}" \
+      "https://dl.min.io/products/ac/edge/${release}/linux-${arch}/mc" \
       --output /tmp/mc; \
     printf '%s  /tmp/mc\n' "$sha256" | sha256sum -c -; \
     install -Dm755 /tmp/mc /usr/local/bin/mc; \

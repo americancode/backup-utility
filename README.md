@@ -139,4 +139,5 @@ restore a dump to an older PostgreSQL major version, verify the restore against
 that version. [PostgreSQL dump compatibility](https://www.postgresql.org/docs/19/app-pgdump.html#PG-DUMP-NOTES)
 
 The image installs the [MinIO AIStor Client](https://docs.min.io/aistor/reference/cli/)
-as `mc` from a release pinned by SHA-256 for Linux AMD64 and ARM64.
+as `mc`. It pins the `11.0.0-edge` release by SHA-256 for Linux AMD64 and
+ARM64 to pick up security fixes in its Go dependencies.
