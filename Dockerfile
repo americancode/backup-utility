@@ -23,12 +23,12 @@ RUN apk upgrade --no-cache \
     && chmod 0775 /etc/ssl/certs /usr/local/share/ca-certificates \
     && chmod g+rw /etc/ssl/certs/ca-certificates.crt
 
-# This AIStor Client build includes dependency fixes missing from the stable hotfix.
+# This AIStor Client build includes the Go dependency updates required to address CVEs.
 RUN set -eu; \
-    release=11.0.0-edge; \
+    release=11.0.1-edge; \
     case "$(apk --print-arch)" in \
-      x86_64) arch=amd64; sha256=9070424613153b75127e166b23ca24974a5fd3752315f3b1ae5b81e51ac3ea20 ;; \
-      aarch64) arch=arm64; sha256=b04077483eb2c60019b1aae8f7c7fdca153be1fb3fc0a467e6c14c4cf7af5585 ;; \
+      x86_64) arch=amd64; sha256=dd9b5cab9aaaacfe8173e5081eee6f60860c23231e5b9eb3bc107c7b7ad3f6c6 ;; \
+      aarch64) arch=arm64; sha256=f37617108bca359433e102628214c212753e1db6da15d76604841b3d4fccce78 ;; \
       *) echo "No AIStor Client binary for $(apk --print-arch)" >&2; exit 1 ;; \
     esac; \
     curl --fail --silent --show-error --location --retry 3 \

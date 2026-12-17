@@ -3,30 +3,30 @@ kind: ConfigMap
 metadata:
   name: backup-config
 data:
-  # Optional S3-compatible destination. Set S3_TARGET_BUCKET to enable it.
-  S3_TARGET_ENDPOINT: ""
-  S3_TARGET_BUCKET: ""
-  S3_TARGET_ALIAS: backup-s3
-  S3_TARGET_API: S3v4
-  S3_TARGET_PATH: auto
+  # Optional S3-compatible destination. Set DESTINATION_S3_BUCKET to enable it.
+  DESTINATION_S3_ENDPOINT: ""
+  DESTINATION_S3_BUCKET: ""
+  DESTINATION_S3_ALIAS: backup-s3
+  DESTINATION_S3_API: S3v4
+  DESTINATION_S3_PATH: auto
 
   # SMB-backed archive directory. Keep this on the PVC mount in job.yaml.
-  PVC_BACKUP_DIR: /backup-archive
+  DESTINATION_SMB_DIR: /backup-archive
 
   BACKUP_PREFIX: k8s
   WORKDIR: /backup/work
 
-  # Set MINIO_ENDPOINT to enable MinIO bucket backups.
-  MINIO_ENDPOINT: http://minio:9000
-  MINIO_BUCKETS: bucket-a bucket-b
-  MINIO_ALIAS: source
-  MINIO_API: S3v4
-  MINIO_PATH: auto
+  # Set SOURCE_MINIO_ENDPOINT to enable MinIO bucket backups.
+  SOURCE_MINIO_ENDPOINT: http://minio:9000
+  SOURCE_MINIO_BUCKETS: bucket-a bucket-b
+  SOURCE_MINIO_ALIAS: source
+  SOURCE_MINIO_API: S3v4
+  SOURCE_MINIO_PATH: auto
 
-  # PostgreSQL libpq variables. Use PGDATABASES for multiple DBs on one server.
-  PGHOST: postgres
-  PGPORT: "5432"
-  PGUSER: postgres
-  PGDATABASE: app
-  # PGDATABASES: app analytics
-  # DATABASE_URL: postgresql://postgres:postgres@postgres:5432/app
+  # PostgreSQL source settings. Use SOURCE_PGDATABASES for multiple databases.
+  SOURCE_PGHOST: postgres
+  SOURCE_PGPORT: "5432"
+  SOURCE_PGUSER: postgres
+  SOURCE_PGDATABASE: app
+  # SOURCE_PGDATABASES: app analytics
+  # SOURCE_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/app

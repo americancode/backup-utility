@@ -12,12 +12,13 @@ destinations.
 
 ## Deploying
 
-Set the source configuration in `k8s/configmap.yaml` and the source
-credentials in `k8s/secret.yaml`. Set the backup image in `k8s/job.yaml`.
+Set source and destination configuration in `k8s/configmap.yaml`. Set source
+credentials in `k8s/secret.yaml` and target credentials in
+`k8s/s3-secret.yaml`. Set the backup image in `k8s/job.yaml`.
 
 | Destination | Kustomize directory | Destination settings |
 | --- | --- | --- |
-| SMB | [`k8s/`](k8s/kustomization.yaml) | Configure the share and leave `S3_TARGET_BUCKET` empty. |
+| SMB | [`k8s/`](k8s/kustomization.yaml) | Configure the share and leave `DESTINATION_S3_BUCKET` empty. |
 | SMB and S3 | [`k8s/`](k8s/kustomization.yaml) | Configure the share and the S3 destination. |
 | S3 | [`overlays/s3-only/`](overlays/s3-only/kustomization.yaml) | Configure the S3 destination. This overlay omits the SMB resources and mount. |
 
@@ -35,7 +36,7 @@ The SMB deployment includes these example manifests alongside the Job.
 | [`k8s/pv.yaml`](k8s/pv.yaml) | Defines the static `ReadWriteMany` volume `backup-smb-pv` and points the CSI driver to the existing share. |
 | [`k8s/pvc.yaml`](k8s/pvc.yaml) | Binds `backup-smb-pvc` to that PV using `spec.volumeName`. Both use an empty `storageClassName` for static binding. |
 | [`k8s/smb-secret.yaml`](k8s/smb-secret.yaml) | Supplies `username`, `password`, and an optional `domain` to the driver. |
-| [`k8s/job.yaml`](k8s/job.yaml) | Mounts `backup-smb-pvc` at `/backup-archive`, the default `PVC_BACKUP_DIR`. |
+| [`k8s/job.yaml`](k8s/job.yaml) | Mounts `backup-smb-pvc` at `/backup-archive`, the default `DESTINATION_SMB_DIR`. |
 
 For example, to archive to `//nas.example.com/backups` in the `default`
 namespace, set `spec.csi` in [`k8s/pv.yaml`](k8s/pv.yaml) as follows.
@@ -81,20 +82,21 @@ Use an existing destination bucket with a dedicated write account. Set these
 values in `k8s/configmap.yaml` to enable uploads.
 
 ```yaml
-S3_TARGET_ENDPOINT: https://s3.example.com
-S3_TARGET_BUCKET: database-and-minio-backups
-S3_TARGET_ALIAS: backup-s3
-S3_TARGET_API: S3v4
-S3_TARGET_PATH: auto
+DESTINATION_S3_ENDPOINT: https://s3.example.com
+DESTINATION_S3_BUCKET: database-and-minio-backups
+DESTINATION_S3_ALIAS: backup-s3
+DESTINATION_S3_API: S3v4
+DESTINATION_S3_PATH: auto
 ```
 
 Alias, API, and path style are optional and default to the values shown. The
 destination alias must differ from the MinIO source alias. If the destination
 and source share an endpoint, explicitly select source buckets with
-`MINIO_BUCKETS` and leave the archive bucket out.
+`SOURCE_MINIO_BUCKETS` and leave the archive bucket out.
 
-Set `S3_TARGET_ACCESS_KEY` and `S3_TARGET_SECRET_KEY` in
-`k8s/s3-secret.yaml` and apply it in the job namespace.
+Set `DESTINATION_S3_ACCESS_KEY` and `DESTINATION_S3_SECRET_KEY` in
+`k8s/s3-secret.yaml` (Secret name `backup-target-credentials`) and apply it in
+the job namespace.
 
 ```sh
 kubectl apply -f k8s/s3-secret.yaml
@@ -112,13 +114,16 @@ or recreate the completed Job so Kubernetes accepts the updated pod template.
 
 ## Source and backup settings
 
-MinIO source buckets are enabled with `MINIO_ENDPOINT` and selected with
-`MINIO_BUCKETS`. Credentials are `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`.
-`MINIO_API` and `MINIO_PATH` default to `S3v4` and `auto`.
+MinIO source buckets are enabled with `SOURCE_MINIO_ENDPOINT` and selected with
+`SOURCE_MINIO_BUCKETS`. Credentials are `SOURCE_MINIO_ACCESS_KEY` and
+`SOURCE_MINIO_SECRET_KEY`. `SOURCE_MINIO_API` and `SOURCE_MINIO_PATH` default
+to `S3v4` and `auto`.
 
-PostgreSQL can use the standard libpq variables (`PGHOST`, `PGPORT`, `PGUSER`,
-`PGDATABASE`, and `PGPASSWORD`). Set `PGDATABASES` for multiple databases on one
-server, or use `DATABASE_URL` for a single connection string.
+PostgreSQL source settings use `SOURCE_PGHOST`, `SOURCE_PGPORT`,
+`SOURCE_PGUSER`, and `SOURCE_PGDATABASE`, with `SOURCE_PGPASSWORD` stored in
+`k8s/secret.yaml` (Secret name `backup-source-credentials`). Set
+`SOURCE_PGDATABASES` for multiple databases on one server, or use
+`SOURCE_DATABASE_URL` for a single connection string.
 
 `BACKUP_PREFIX` defaults to `backups`. `WORKDIR` defaults to `/backup/work` and
 is always extended with the backup timestamp for isolation.
@@ -139,5 +144,5 @@ restore a dump to an older PostgreSQL major version, verify the restore against
 that version. [PostgreSQL dump compatibility](https://www.postgresql.org/docs/19/app-pgdump.html#PG-DUMP-NOTES)
 
 The image installs the [MinIO AIStor Client](https://docs.min.io/aistor/reference/cli/)
-as `mc`. It pins the `11.0.0-edge` release by SHA-256 for Linux AMD64 and
-ARM64 to pick up security fixes in its Go dependencies.
+as `mc`. It pins the `11.0.1-edge` release by SHA-256 for Linux AMD64 and
+ARM64, which includes the required Go dependency security fixes.

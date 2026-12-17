@@ -9,7 +9,7 @@ patches:
       metadata:
         name: backup-config
       data:
-        PVC_BACKUP_DIR: ""
+        DESTINATION_SMB_DIR: ""
   - patch: |
       apiVersion: batch/v1
       kind: Job
