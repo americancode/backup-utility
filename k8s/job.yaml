@@ -79,9 +79,19 @@ spec:
                   fi
                 fi
 
-                if [ -n "${DESTINATION_S3_BUCKET:-}" ]; then
-                  log "Uploading ${file} to s3://${DESTINATION_S3_BUCKET}/${artifact_path}"
-                  mc cp "$file" "${DESTINATION_S3_ALIAS}/${DESTINATION_S3_BUCKET}/${artifact_path}"
+                if [ -n "${S3_TARGET_BUCKET:-}" ]; then
+                  local object_path="${artifact_path#/}"
+                  object_path="${object_path%/}"
+                  object_path="$(printf '%s' "$object_path" | sed -E 's#/{2,}#/#g')"
+                  local object_prefix="${S3_TARGET_BUCKET_PREFIX:-}"
+                  object_prefix="${object_prefix#/}"
+                  object_prefix="${object_prefix%/}"
+                  object_prefix="$(printf '%s' "$object_prefix" | sed -E 's#/{2,}#/#g')"
+                  if [ -n "$object_prefix" ]; then
+                    object_path="${object_prefix}/${object_path}"
+                  fi
+                  log "Uploading ${file} to s3://${S3_TARGET_BUCKET_NAME}/${object_path}"
+                  mc cp "$file" "${S3_TARGET_ALIAS}/${S3_TARGET_BUCKET_NAME}/${object_path}"
                 fi
               }
 
@@ -89,26 +99,26 @@ spec:
                 printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-'
               }
 
-              backup_minio() {
-                [ -n "${SOURCE_MINIO_ENDPOINT:-}" ] || return 0
+              backup_s3_source() {
+                [ -n "${S3_SOURCE_ENDPOINT:-}" ] || return 0
 
-                require_env SOURCE_MINIO_ACCESS_KEY
-                require_env SOURCE_MINIO_SECRET_KEY
+                require_env S3_SOURCE_ACCESS_KEY
+                require_env S3_SOURCE_SECRET_KEY
 
-                local alias_name="${SOURCE_MINIO_ALIAS:-source}"
-                local api="${SOURCE_MINIO_API:-S3v4}"
-                local path_mode="${SOURCE_MINIO_PATH:-auto}"
+                local alias_name="${S3_SOURCE_ALIAS:-source}"
+                local api="${S3_SOURCE_API:-S3v4}"
+                local path_mode="${S3_SOURCE_PATH:-auto}"
 
-                log "Configuring MinIO alias ${alias_name} for ${SOURCE_MINIO_ENDPOINT}"
-                mc alias set "$alias_name" "$SOURCE_MINIO_ENDPOINT" "$SOURCE_MINIO_ACCESS_KEY" "$SOURCE_MINIO_SECRET_KEY" \
+                log "Configuring S3 source alias ${alias_name} for ${S3_SOURCE_ENDPOINT}"
+                mc alias set "$alias_name" "$S3_SOURCE_ENDPOINT" "$S3_SOURCE_ACCESS_KEY" "$S3_SOURCE_SECRET_KEY" \
                   --api "$api" \
                   --path "$path_mode" >/dev/null
 
                 local buckets=()
-                if [ -n "${SOURCE_MINIO_BUCKETS:-}" ]; then
-                  read -r -a buckets <<<"$SOURCE_MINIO_BUCKETS"
+                if [ -n "${S3_SOURCE_BUCKETS:-}" ]; then
+                  read -r -a buckets <<<"$S3_SOURCE_BUCKETS"
                 else
-                  log "SOURCE_MINIO_BUCKETS is not set; discovering buckets from ${alias_name}"
+                  log "S3_SOURCE_BUCKETS is not set; discovering buckets from ${alias_name}"
                   mapfile -t buckets < <(mc ls "$alias_name" | awk '{print $NF}' | sed 's#/$##')
                 fi
 
@@ -189,23 +199,34 @@ spec:
               }
 
               configure_s3_destination() {
-                if [ -z "${DESTINATION_S3_BUCKET:-}" ]; then
+                if [ -z "${S3_TARGET_BUCKET:-}" ]; then
                   return 0
                 fi
 
-                require_env DESTINATION_S3_ENDPOINT
-                require_env DESTINATION_S3_ACCESS_KEY
-                require_env DESTINATION_S3_SECRET_KEY
-                DESTINATION_S3_ALIAS="${DESTINATION_S3_ALIAS:-backup-s3}"
-                if [ -n "${SOURCE_MINIO_ENDPOINT:-}" ] && [ "$DESTINATION_S3_ALIAS" = "${SOURCE_MINIO_ALIAS:-source}" ]; then
-                  die "DESTINATION_S3_ALIAS and SOURCE_MINIO_ALIAS must be different"
+                local target_location="${S3_TARGET_BUCKET#/}"
+                target_location="${target_location%/}"
+                target_location="$(printf '%s' "$target_location" | sed -E 's#/{2,}#/#g')"
+                S3_TARGET_BUCKET_NAME="${target_location%%/*}"
+                if [ "$target_location" = "$S3_TARGET_BUCKET_NAME" ]; then
+                  S3_TARGET_BUCKET_PREFIX=""
+                else
+                  S3_TARGET_BUCKET_PREFIX="${target_location#*/}"
                 fi
-                DESTINATION_S3_API="${DESTINATION_S3_API:-S3v4}"
-                DESTINATION_S3_PATH="${DESTINATION_S3_PATH:-auto}"
-                log "Configuring S3 destination ${DESTINATION_S3_ALIAS} for ${DESTINATION_S3_ENDPOINT}"
-                mc alias set "$DESTINATION_S3_ALIAS" "$DESTINATION_S3_ENDPOINT" "$DESTINATION_S3_ACCESS_KEY" "$DESTINATION_S3_SECRET_KEY" \
-                  --api "$DESTINATION_S3_API" \
-                  --path "$DESTINATION_S3_PATH" >/dev/null
+                [ -n "$S3_TARGET_BUCKET_NAME" ] || die "S3_TARGET_BUCKET must include a bucket name"
+
+                require_env S3_TARGET_ENDPOINT
+                require_env S3_TARGET_ACCESS_KEY
+                require_env S3_TARGET_SECRET_KEY
+                S3_TARGET_ALIAS="${S3_TARGET_ALIAS:-target}"
+                if [ -n "${S3_SOURCE_ENDPOINT:-}" ] && [ "$S3_TARGET_ALIAS" = "${S3_SOURCE_ALIAS:-source}" ]; then
+                  die "S3_TARGET_ALIAS and S3_SOURCE_ALIAS must be different"
+                fi
+                S3_TARGET_API="${S3_TARGET_API:-S3v4}"
+                S3_TARGET_PATH="${S3_TARGET_PATH:-auto}"
+                log "Configuring S3 destination ${S3_TARGET_ALIAS} for ${S3_TARGET_ENDPOINT} (bucket ${S3_TARGET_BUCKET_NAME})"
+                mc alias set "$S3_TARGET_ALIAS" "$S3_TARGET_ENDPOINT" "$S3_TARGET_ACCESS_KEY" "$S3_TARGET_SECRET_KEY" \
+                  --api "$S3_TARGET_API" \
+                  --path "$S3_TARGET_PATH" >/dev/null
               }
 
               BACKUP_TIMESTAMP="${BACKUP_TIMESTAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
@@ -214,8 +235,8 @@ spec:
               WORKDIR="${WORKDIR%/}/${BACKUP_TIMESTAMP}"
               export BACKUP_TIMESTAMP BACKUP_PREFIX WORKDIR
 
-              if [ -z "${DESTINATION_S3_BUCKET:-}" ] && [ -z "${DESTINATION_SMB_DIR:-}" ]; then
-                die "Configure DESTINATION_SMB_DIR or DESTINATION_S3_BUCKET"
+              if [ -z "${S3_TARGET_BUCKET:-}" ] && [ -z "${DESTINATION_SMB_DIR:-}" ]; then
+                die "Configure DESTINATION_SMB_DIR or S3_TARGET_BUCKET"
               fi
               mkdir -p "$WORKDIR"
               if [ -n "${DESTINATION_SMB_DIR:-}" ]; then
@@ -224,7 +245,7 @@ spec:
               fi
               configure_s3_destination
 
-              backup_minio
+              backup_s3_source
               backup_postgres
 
               log "Backup complete"

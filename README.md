@@ -13,12 +13,12 @@ destinations.
 ## Deploying
 
 Set source and destination configuration in `k8s/configmap.yaml`. Set source
-credentials in `k8s/secret.yaml` and target credentials in
-`k8s/s3-secret.yaml`. Set the backup image in `k8s/job.yaml`.
+credentials in `k8s/s3-source-secret.yaml` and target credentials in
+`k8s/s3-target-secret.yaml`. Set the backup image in `k8s/job.yaml`.
 
 | Destination | Kustomize directory | Destination settings |
 | --- | --- | --- |
-| SMB | [`k8s/`](k8s/kustomization.yaml) | Configure the share and leave `DESTINATION_S3_BUCKET` empty. |
+| SMB | [`k8s/`](k8s/kustomization.yaml) | Configure the share and leave `S3_TARGET_BUCKET` empty. |
 | SMB and S3 | [`k8s/`](k8s/kustomization.yaml) | Configure the share and the S3 destination. |
 | S3 | [`overlays/s3-only/`](overlays/s3-only/kustomization.yaml) | Configure the S3 destination. This overlay omits the SMB resources and mount. |
 
@@ -82,24 +82,25 @@ Use an existing destination bucket with a dedicated write account. Set these
 values in `k8s/configmap.yaml` to enable uploads.
 
 ```yaml
-DESTINATION_S3_ENDPOINT: https://s3.example.com
-DESTINATION_S3_BUCKET: database-and-minio-backups
-DESTINATION_S3_ALIAS: backup-s3
-DESTINATION_S3_API: S3v4
-DESTINATION_S3_PATH: auto
+S3_TARGET_ENDPOINT: https://s3.example.com
+S3_TARGET_BUCKET: database-and-minio-backups/archives
+S3_TARGET_ALIAS: target
+S3_TARGET_API: S3v4
+S3_TARGET_PATH: auto
 ```
 
-Alias, API, and path style are optional and default to the values shown. The
-destination alias must differ from the MinIO source alias. If the destination
-and source share an endpoint, explicitly select source buckets with
-`SOURCE_MINIO_BUCKETS` and leave the archive bucket out.
+The bucket setting may include a path after the bucket name, as in
+`database-and-minio-backups/archives`. Leading, trailing, and repeated slashes
+are normalized. The destination alias must differ from the S3 source alias.
+If the destination and source share an endpoint, explicitly select source buckets with
+`S3_SOURCE_BUCKETS` and leave the archive bucket out.
 
-Set `DESTINATION_S3_ACCESS_KEY` and `DESTINATION_S3_SECRET_KEY` in
-`k8s/s3-secret.yaml` (Secret name `backup-target-credentials`) and apply it in
+Set `S3_TARGET_ACCESS_KEY` and `S3_TARGET_SECRET_KEY` in
+`k8s/s3-target-secret.yaml` (Secret name `backup-target-credentials`) and apply it in
 the job namespace.
 
 ```sh
-kubectl apply -f k8s/s3-secret.yaml
+kubectl apply -f k8s/s3-target-secret.yaml
 ```
 
 Apply `kubectl apply -k k8s/` to write to both the SMB share and the archive
@@ -114,14 +115,15 @@ or recreate the completed Job so Kubernetes accepts the updated pod template.
 
 ## Source and backup settings
 
-MinIO source buckets are enabled with `SOURCE_MINIO_ENDPOINT` and selected with
-`SOURCE_MINIO_BUCKETS`. Credentials are `SOURCE_MINIO_ACCESS_KEY` and
-`SOURCE_MINIO_SECRET_KEY`. `SOURCE_MINIO_API` and `SOURCE_MINIO_PATH` default
+S3 compatible source buckets (including MinIO) are enabled with
+`S3_SOURCE_ENDPOINT` and selected with
+`S3_SOURCE_BUCKETS`. Credentials are `S3_SOURCE_ACCESS_KEY` and
+`S3_SOURCE_SECRET_KEY`. `S3_SOURCE_API` and `S3_SOURCE_PATH` default
 to `S3v4` and `auto`.
 
 PostgreSQL source settings use `SOURCE_PGHOST`, `SOURCE_PGPORT`,
 `SOURCE_PGUSER`, and `SOURCE_PGDATABASE`, with `SOURCE_PGPASSWORD` stored in
-`k8s/secret.yaml` (Secret name `backup-source-credentials`). Set
+`k8s/s3-source-secret.yaml` (Secret name `backup-source-credentials`). Set
 `SOURCE_PGDATABASES` for multiple databases on one server, or use
 `SOURCE_DATABASE_URL` for a single connection string.
 

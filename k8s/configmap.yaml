@@ -3,12 +3,13 @@ kind: ConfigMap
 metadata:
   name: backup-config
 data:
-  # Optional S3-compatible destination. Set DESTINATION_S3_BUCKET to enable it.
-  DESTINATION_S3_ENDPOINT: ""
-  DESTINATION_S3_BUCKET: ""
-  DESTINATION_S3_ALIAS: backup-s3
-  DESTINATION_S3_API: S3v4
-  DESTINATION_S3_PATH: auto
+  # Optional S3-compatible destination. Set S3_TARGET_BUCKET to enable it.
+  # Use "my-backups" or "my-backups/archives" to upload under a bucket prefix.
+  S3_TARGET_ENDPOINT: ""
+  S3_TARGET_BUCKET: ""
+  S3_TARGET_ALIAS: target
+  S3_TARGET_API: S3v4
+  S3_TARGET_PATH: auto
 
   # SMB-backed archive directory. Keep this on the PVC mount in job.yaml.
   DESTINATION_SMB_DIR: /backup-archive
@@ -16,12 +17,12 @@ data:
   BACKUP_PREFIX: k8s
   WORKDIR: /backup/work
 
-  # Set SOURCE_MINIO_ENDPOINT to enable MinIO bucket backups.
-  SOURCE_MINIO_ENDPOINT: http://minio:9000
-  SOURCE_MINIO_BUCKETS: bucket-a bucket-b
-  SOURCE_MINIO_ALIAS: source
-  SOURCE_MINIO_API: S3v4
-  SOURCE_MINIO_PATH: auto
+  # Set S3_SOURCE_ENDPOINT to enable S3-compatible source bucket backups.
+  S3_SOURCE_ENDPOINT: http://minio:9000
+  S3_SOURCE_BUCKETS: bucket-a bucket-b
+  S3_SOURCE_ALIAS: source
+  S3_SOURCE_API: S3v4
+  S3_SOURCE_PATH: auto
 
   # PostgreSQL source settings. Use SOURCE_PGDATABASES for multiple databases.
   SOURCE_PGHOST: postgres
