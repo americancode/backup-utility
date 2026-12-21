@@ -3,37 +3,31 @@ kind: ConfigMap
 metadata:
   name: backup-config
 data:
-  # Set AZURE_TARGET_TYPE to "blob" or "file".
-  AZURE_TARGET_TYPE: blob
-  AZURE_BLOB_CONTAINER: database-and-minio-backups
-  AZURE_FILE_SHARE: database-and-minio-backups
-  AZURE_CREATE_DESTINATION: "true"
-
   # Optional S3-compatible destination. Set S3_TARGET_BUCKET to enable it.
-  S3_TARGET_ENDPOINT: https://s3.example.com
-  S3_TARGET_BUCKET: database-and-minio-backups
-  S3_TARGET_ALIAS: backup-s3
+  # Use "my-backups" or "my-backups/archives" to upload under a bucket prefix.
+  S3_TARGET_ENDPOINT: ""
+  S3_TARGET_BUCKET: ""
+  S3_TARGET_ALIAS: target
   S3_TARGET_API: S3v4
   S3_TARGET_PATH: auto
 
-  # Optional PVC destination. Artifacts are stored below this directory using
-  # the same BACKUP_PREFIX/timestamp path as the remote destinations.
-  PVC_BACKUP_DIR: /backup/pvc
+  # SMB-backed archive directory. Keep this on the PVC mount in job.yaml.
+  DESTINATION_SMB_DIR: /backup-archive
 
   BACKUP_PREFIX: k8s
   WORKDIR: /backup/work
 
-  # Set MINIO_ENDPOINT to enable MinIO bucket backups.
-  MINIO_ENDPOINT: http://minio:9000
-  MINIO_BUCKETS: bucket-a bucket-b
-  MINIO_ALIAS: source
-  MINIO_API: S3v4
-  MINIO_PATH: auto
+  # Set S3_SOURCE_ENDPOINT to enable S3-compatible source bucket backups.
+  S3_SOURCE_ENDPOINT: http://minio:9000
+  S3_SOURCE_BUCKETS: bucket-a bucket-b
+  S3_SOURCE_ALIAS: source
+  S3_SOURCE_API: S3v4
+  S3_SOURCE_PATH: auto
 
-  # PostgreSQL libpq variables. Use PGDATABASES for multiple DBs on one server.
-  PGHOST: postgres
-  PGPORT: "5432"
-  PGUSER: postgres
-  PGDATABASE: app
-  # PGDATABASES: app analytics
-  # DATABASE_URL: postgresql://postgres:postgres@postgres:5432/app
+  # PostgreSQL source settings. Use SOURCE_PGDATABASES for multiple databases.
+  SOURCE_PGHOST: postgres
+  SOURCE_PGPORT: "5432"
+  SOURCE_PGUSER: postgres
+  SOURCE_PGDATABASE: app
+  # SOURCE_PGDATABASES: app analytics
+  # SOURCE_DATABASE_URL: postgresql://postgres:postgres@postgres:5432/app
