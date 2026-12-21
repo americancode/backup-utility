@@ -6,6 +6,8 @@ ENV HOME=/home/backup
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
+      busybox=1.38.0-r12 \
+      busybox-binsh=1.38.0-r12 \
       bash \
       ca-certificates \
       coreutils \
@@ -13,6 +15,7 @@ RUN apk upgrade --no-cache \
       gzip \
       openssl \
       postgresql-client \
+      ssl_client=1.38.0-r12 \
       tar \
       tzdata \
     && addgroup -S -g 65532 backup \
